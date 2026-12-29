@@ -1,3 +1,4 @@
+import base64
 from urllib.parse import urlparse, parse_qs, unquote
 from playwright.async_api import async_playwright, Page, Browser, Playwright
 
@@ -44,13 +45,14 @@ class BrowserEngine:
             ],
         )
         ctx = await self.browser.new_context(
-            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36"
+            viewport={"width": 960, "height": 540},
+            user_agent="Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36",
         )
         self.page = await ctx.new_page()
         await self.page.route(
             "**/*",
             lambda r: r.abort()
-            if r.request.resource_type in ("image", "media", "font", "stylesheet")
+            if r.request.resource_type in ("media", "font")
             else r.continue_(),
         )
 
@@ -61,8 +63,8 @@ class BrowserEngine:
             await self.pw.stop()
 
     async def goto(self, url: str):
-        await self.page.goto(url, wait_until="domcontentloaded", timeout=8000)
-        await self.page.wait_for_timeout(600)
+        await self.page.goto(url, wait_until="domcontentloaded", timeout=9000)
+        await self.page.wait_for_timeout(700)
 
     async def observe(self) -> tuple[str, str, str]:
         url = self.page.url
@@ -70,10 +72,17 @@ class BrowserEngine:
         elements = await self.page.evaluate(TAG_ELEMENTS_JS)
         return url, text[:3500], elements[:1200]
 
+    async def screenshot_b64(self) -> str | None:
+        try:
+            raw = await self.page.screenshot(type="jpeg", quality=45)
+            return base64.b64encode(raw).decode("ascii")
+        except Exception:
+            return None
+
     async def click(self, element_id: int):
         loc = self.page.locator(f'[data-bp-id="{element_id}"]').first
         await loc.click(timeout=4000)
-        await self.page.wait_for_timeout(800)
+        await self.page.wait_for_timeout(900)
 
     async def fill(self, element_id: int, value: str):
         loc = self.page.locator(f'[data-bp-id="{element_id}"]').first
@@ -82,15 +91,10 @@ class BrowserEngine:
         await self.page.wait_for_timeout(1000)
 
     async def get_search_links(self) -> list[str]:
-        """Unwraps DuckDuckGo 'uddg=' redirect URLs and filters social noise."""
         hrefs = await self.page.eval_on_selector_all("a[href]", "els => els.map(e => e.href)")
-        blocked = (
-            "duckduckgo.com", "google.com", "bing.com", "facebook.com", "twitter.com",
-            "x.com", "linkedin.com", "youtube.com", "instagram.com", "wikipedia.org"
-        )
+        blocked = ("duckduckgo.com", "google.com", "bing.com", "facebook.com", "twitter.com", "x.com", "linkedin.com", "youtube.com", "instagram.com", "wikipedia.org")
         clean = []
         for h in hrefs:
-            # Unwrap DuckDuckGo redirect URLs
             if "uddg=" in h:
                 qs = parse_qs(urlparse(h).query)
                 if "uddg" in qs:

@@ -2,10 +2,10 @@ from typing import Optional, Literal
 from pydantic import BaseModel, Field
 
 class SearchPlan(BaseModel):
-    queries: list[str] = Field(description="2 concise search queries")
+    queries: list[str] = Field(description="2 concise web search queries")
 
 class BrowserAction(BaseModel):
-    action: Literal["click", "fill", "extract"]
+    action: Literal["click", "fill", "scroll", "extract"]
     element_id: Optional[int] = Field(default=None)
     value: Optional[str] = Field(default=None)
     reason: str
@@ -19,11 +19,16 @@ class CompanyInfo(BaseModel):
     category: Literal["SaaS", "AI/ML", "Mobile/Web Agency", "Enterprise IT", "Product", "Other"]
 
 class ExtractionBatch(BaseModel):
-    companies: list[CompanyInfo] = Field(
-        default_factory=list,
-        description="Up to 5 matching companies found on this page. Empty list if page is irrelevant.",
-    )
+    is_directory_page: bool = Field(description="True ONLY if page is a list/directory of multiple companies like Clutch/GoodFirms")
+    companies: list[CompanyInfo] = Field(default_factory=list)
 
-class VerificationResult(BaseModel):
-    is_valid: bool
-    reason: str
+class CategoryStat(BaseModel):
+    category: str
+    count: int
+
+class ExecutiveReport(BaseModel):
+    title: str
+    executive_summary: str
+    category_breakdown: list[CategoryStat]
+    key_findings: list[str]
+    recommendations: list[str]

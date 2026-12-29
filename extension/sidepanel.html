@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <style>
+    body { font-family: system-ui, sans-serif; background: #020617; color: #f1f5f9; padding: 14px; margin: 0; }
+    h2 { margin: 0 0 8px; font-size: 16px; color: #22d3ee; }
+    textarea, button { width: 100%; box-sizing: border-box; border-radius: 8px; font-size: 12px; }
+    textarea { background: #0f172a; color: #f8fafc; border: 1px solid #334155; padding: 8px; height: 64px; margin-bottom: 8px; }
+    button { background: #0891b2; color: white; border: none; padding: 9px; font-weight: 600; cursor: pointer; margin-bottom: 6px; }
+    button.sec { background: #059669; }
+    button:hover { opacity: 0.9; }
+    #log { background: #0f172a; border: 1px solid #1e293b; border-radius: 8px; padding: 8px; font-family: monospace; font-size: 11px; max-height: 180px; overflow-y: auto; margin-top: 8px; white-space: pre-wrap; }
+    .card { background: #0f172a; border: 1px solid #1e293b; border-radius: 8px; padding: 8px; margin-top: 6px; font-size: 11px; }
+  </style>
+</head>
+<body>
+  <h2>BrowserPilot Extension</h2>
+  <textarea id="goal">Find software companies in Ahmedabad with contact info.</textarea>
+  <button id="scanTab">Extract Current Open Tab</button>
+  <button id="runMission" class="sec">Run Autonomous Mission (Target 5)</button>
+  <div id="log">Ready. Make sure localhost:8000 backend is running.</div>
+  <div id="results"></div>
+  <script src="sidepanel.js"></script>
+</body>
+</html>
