@@ -38,7 +38,6 @@ Give BrowserPilot a plain-English goal—such as finding software companies acti
 flowchart LR
     UI["Next.js Dashboard\n(localhost:3000)"] -->|SSE Stream| API["FastAPI + Scheduler\n(localhost:8000)"]
     EXT["Chrome/Edge MV3\nSide-Panel Extension"] -->|REST POST| API
-
     API --> SUP["Supervisor Agent"]
     SUP --> RES["Research Agent\n(108+ Tools + Firecrawl)"]
     RES --> NAV["Navigation & Form-Fill\n(Playwright DOM Tagger)"]
@@ -47,7 +46,6 @@ flowchart LR
     FC --> EXT_AG
     EXT_AG --> VER["Verification & Contact\nEnrichment Agent"]
     VER -->|Loop until Target| SUP
-
     SUP --> DB[("SQLite DB\nHistory • Playbooks • Schedules")]
     SUP --> OUT["Google Sheets / Slack\nCSV & Executive Report"]
 
