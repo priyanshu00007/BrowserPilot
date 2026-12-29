@@ -10,7 +10,10 @@ from fastapi import FastAPI, Request, Query
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
+from ollama import AsyncClient
 
+import config
+from tool_registry import list_tools
 from agents import run_supervisor_mission, extraction_agent, verification_agent
 from db import (
     list_missions, save_playbook, list_playbooks, delete_playbook,
@@ -19,12 +22,10 @@ from db import (
 from integrations import send_to_webhook
 
 async def _scheduler_loop():
-    """Checks SQLite every 60s and runs due scheduled missions automatically."""
     while True:
         try:
             await asyncio.sleep(60)
-            due = get_due_schedules()
-            for job in due:
+            for job in get_due_schedules():
                 mark_schedule_ran(job["id"], job["interval_minutes"])
                 async for _ in run_supervisor_mission(
                     job["goal"], job["target_count"], webhook_url=job.get("webhook_url")
@@ -45,7 +46,7 @@ async def lifespan(app: FastAPI):
     except asyncio.CancelledError:
         pass
 
-app = FastAPI(title="BrowserPilot V3 API", lifespan=lifespan)
+app = FastAPI(title="BrowserPilot V3 Pro API", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
@@ -54,6 +55,74 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+# --- 108+ Tools & Knowledge Base ---
+@app.get("/api/tools")
+def api_get_tools(category: str | None = Query(default=None)):
+    all_tools = list_tools()
+    categories = sorted(list({t["category"] for t in all_tools}))
+    return {"total": len(all_tools), "categories": ["All"] + categories, "tools": list_tools(category)}
+
+# --- Live Settings (No Server Restart Needed) ---
+class SettingsUpdate(BaseModel):
+    firecrawl_api_key: str | None = None
+    ai_provider: str | None = None
+    ollama_model: str | None = None
+    cloud_base_url: str | None = None
+    cloud_api_key: str | None = None
+    cloud_model: str | None = None
+    headless: bool | None = None
+
+@app.get("/api/settings")
+def api_get_settings():
+    return config.get_public_settings()
+
+@app.post("/api/settings")
+def api_save_settings(req: SettingsUpdate):
+    updates = {}
+    if req.firecrawl_api_key is not None: updates["FIRECRAWL_API_KEY"] = req.firecrawl_api_key
+    if req.ai_provider is not None: updates["AI_PROVIDER"] = req.ai_provider
+    if req.ollama_model is not None: updates["OLLAMA_MODEL"] = req.ollama_model
+    if req.cloud_base_url is not None: updates["CLOUD_BASE_URL"] = req.cloud_base_url
+    if req.cloud_api_key is not None: updates["CLOUD_API_KEY"] = req.cloud_api_key
+    if req.cloud_model is not None: updates["CLOUD_MODEL"] = req.cloud_model
+    if req.headless is not None: updates["HEADLESS"] = "true" if req.headless else "false"
+    config.save_settings(updates)
+    return config.get_public_settings()
+
+# --- Ollama Model Manager & Live Downloader ---
+@app.get("/api/ollama/models")
+async def api_ollama_models():
+    try:
+        client = AsyncClient(host=config.OLLAMA_HOST)
+        res = await client.list()
+        raw_models = getattr(res, "models", None) or (res.get("models", []) if isinstance(res, dict) else [])
+        names = []
+        for m in raw_models:
+            name = getattr(m, "model", None) or getattr(m, "name", None) or (m.get("model") or m.get("name") if isinstance(m, dict) else None)
+            if name:
+                names.append(name)
+        return {"models": names}
+    except Exception as e:
+        return {"models": [], "error": str(e)}
+
+@app.get("/api/ollama/pull")
+async def api_ollama_pull(model: str = Query(...)):
+    async def pull_gen():
+        try:
+            client = AsyncClient(host=config.OLLAMA_HOST)
+            stream = await client.pull(model=model, stream=True)
+            async for chunk in stream:
+                status = getattr(chunk, "status", None) or (chunk.get("status") if isinstance(chunk, dict) else "downloading")
+                completed = getattr(chunk, "completed", None) or (chunk.get("completed") if isinstance(chunk, dict) else 0) or 0
+                total = getattr(chunk, "total", None) or (chunk.get("total") if isinstance(chunk, dict) else 0) or 0
+                pct = round((completed / total) * 100, 1) if total else 0
+                yield f"data: {json.dumps({'status': status, 'percent': pct})}\n\n"
+            yield f"data: {json.dumps({'status': 'complete', 'percent': 100, 'done': True})}\n\n"
+        except Exception as e:
+            yield f"data: {json.dumps({'error': str(e), 'done': True})}\n\n"
+
+    return StreamingResponse(pull_gen(), media_type="text/event-stream")
 
 # --- Extension Endpoint ---
 class TabAnalyzeRequest(BaseModel):
@@ -74,7 +143,7 @@ async def extract_current_tab(req: TabAnalyzeRequest):
             verified.append(record)
     return {"companies": verified}
 
-# --- Mission Stream (Supports Playbook Replay + Webhook) ---
+# --- Mission Stream ---
 @app.get("/api/stream")
 async def stream_mission(
     request: Request,
@@ -94,12 +163,11 @@ async def stream_mission(
 
     return StreamingResponse(event_generator(), media_type="text/event-stream")
 
-# --- History Endpoints ---
+# --- History, Playbooks, Schedules, Webhooks ---
 @app.get("/api/missions")
 def api_list_missions():
     return {"missions": list_missions()}
 
-# --- Playbook Endpoints ---
 class PlaybookCreate(BaseModel):
     name: str
     goal: str
@@ -111,15 +179,13 @@ def api_list_playbooks():
 
 @app.post("/api/playbooks")
 def api_create_playbook(req: PlaybookCreate):
-    pid = save_playbook(req.name, req.goal, req.urls)
-    return {"id": pid}
+    return {"id": save_playbook(req.name, req.goal, req.urls)}
 
 @app.delete("/api/playbooks/{playbook_id}")
 def api_delete_playbook(playbook_id: int):
     delete_playbook(playbook_id)
     return {"deleted": True}
 
-# --- Schedule Endpoints ---
 class ScheduleCreate(BaseModel):
     goal: str
     target_count: int = 10
@@ -132,15 +198,13 @@ def api_list_schedules():
 
 @app.post("/api/schedules")
 def api_create_schedule(req: ScheduleCreate):
-    sid = create_schedule(req.goal, req.target_count, req.interval_minutes, req.webhook_url)
-    return {"id": sid}
+    return {"id": create_schedule(req.goal, req.target_count, req.interval_minutes, req.webhook_url)}
 
 @app.delete("/api/schedules/{schedule_id}")
 def api_delete_schedule(schedule_id: int):
     delete_schedule(schedule_id)
     return {"deleted": True}
 
-# --- Manual Webhook / Google Sheets Push ---
 class WebhookPushRequest(BaseModel):
     webhook_url: str
     goal: str

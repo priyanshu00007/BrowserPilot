@@ -2,6 +2,25 @@ import base64
 from urllib.parse import urlparse, parse_qs, unquote
 from playwright.async_api import async_playwright, Page, Browser, Playwright
 
+BLOCK_SIGNATURES = (
+    "additional verification required",
+    "checking your browser",
+    "just a moment",
+    "verify you are human",
+    "cloudflare",
+    "ray id",
+    "access denied",
+    "enable javascript and cookies",
+    "captcha",
+    "pardon our interruption",
+)
+
+def is_blocked_page(text: str) -> bool:
+    low = (text or "").lower()
+    if len(low.strip()) < 180:
+        return True
+    return any(sig in low for sig in BLOCK_SIGNATURES)
+
 TAG_ELEMENTS_JS = """
 () => {
   document.querySelectorAll('[data-bp-id]').forEach(el => el.removeAttribute('data-bp-id'));
@@ -41,6 +60,7 @@ class BrowserEngine:
                 "--disable-gpu",
                 "--disable-extensions",
                 "--no-sandbox",
+                "--disable-blink-features=AutomationControlled",
                 "--js-flags=--max-old-space-size=512",
             ],
         )
@@ -64,7 +84,7 @@ class BrowserEngine:
 
     async def goto(self, url: str):
         await self.page.goto(url, wait_until="domcontentloaded", timeout=9000)
-        await self.page.wait_for_timeout(700)
+        await self.page.wait_for_timeout(800)
 
     async def observe(self) -> tuple[str, str, str]:
         url = self.page.url
@@ -89,16 +109,3 @@ class BrowserEngine:
         await loc.fill(value, timeout=4000)
         await loc.press("Enter")
         await self.page.wait_for_timeout(1000)
-
-    async def get_search_links(self) -> list[str]:
-        hrefs = await self.page.eval_on_selector_all("a[href]", "els => els.map(e => e.href)")
-        blocked = ("duckduckgo.com", "google.com", "bing.com", "facebook.com", "twitter.com", "x.com", "linkedin.com", "youtube.com", "instagram.com", "wikipedia.org")
-        clean = []
-        for h in hrefs:
-            if "uddg=" in h:
-                qs = parse_qs(urlparse(h).query)
-                if "uddg" in qs:
-                    h = unquote(qs["uddg"][0])
-            if h.startswith("http") and not any(b in h.lower() for b in blocked):
-                clean.append(h)
-        return list(dict.fromkeys(clean))
