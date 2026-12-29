@@ -2,7 +2,7 @@
 
 import React, { useState, useRef, useEffect } from "react";
 import {
-  Play, Square, Download, Bot, Globe, CheckCircle2, Loader2,
+  Play, Square, Download, Bot, Globe, CheckCircle2, FileText, Loader2,
   Sparkles, BarChart3, History, Bookmark, Clock, Send, Trash2, Eye,
   RotateCcw, Settings, Wrench, Sun, Moon, Zap, Search
 } from "lucide-react";
@@ -54,7 +54,9 @@ interface Playbook {
 interface Schedule {
   id: number;
   goal: string;
+  target_count: number;
   interval_minutes: number;
+  webhook_url: string | null;
   next_run_at: string;
   last_run_at: string | null;
 }
@@ -79,7 +81,7 @@ const API = "http://localhost:8000";
 
 export default function BrowserPilotPage() {
   const [dark, setDark] = useState(true);
-  const [tab, setTab] = useState<"mission" | "tools" | "history" | "playbooks" | "settings">("mission");
+  const [tab, setTab] = useState<"mission" | "tools" | "history" | "playbooks" | "schedules" | "settings">("mission");
 
   const [goal, setGoal] = useState(SHORTCUTS[0].prompt);
   const [target, setTarget] = useState(5);
@@ -158,8 +160,11 @@ export default function BrowserPilotPage() {
 
   useEffect(() => { loadAll(); }, []);
 
-  const startMission = (overrideGoal?: string, playbookId?: number) => {
+  const startMission = (overrideGoal?: string, playbookId?: number, overrideTarget?: number, overrideWebhook?: string) => {
     const activeGoal = overrideGoal ?? goal;
+    const activeTarget = overrideTarget ?? target;
+    const activeHook = overrideWebhook ?? webhookUrl;
+
     setTab("mission");
     setLogs([]);
     setCompanies([]);
@@ -169,9 +174,9 @@ export default function BrowserPilotPage() {
     setRunning(true);
     setActiveAgent("supervisor");
 
-    const params = new URLSearchParams({ goal: activeGoal, target: String(target) });
+    const params = new URLSearchParams({ goal: activeGoal, target: String(activeTarget) });
     if (playbookId) params.set("playbook_id", String(playbookId));
-    if (webhookUrl.trim()) params.set("webhook_url", webhookUrl.trim());
+    if (activeHook.trim()) params.set("webhook_url", activeHook.trim());
 
     const es = new EventSource(`${API}/api/stream?${params.toString()}`);
     esRef.current = es;
@@ -255,7 +260,6 @@ export default function BrowserPilotPage() {
     a.click();
   };
 
-  // True Black (#000) vs Crisp White (#FFF) theme classes
   const bgMain = dark ? "bg-black text-zinc-100" : "bg-white text-zinc-900";
   const card = dark ? "bg-zinc-950 border-zinc-800" : "bg-zinc-50 border-zinc-200";
   const subCard = dark ? "bg-black border-zinc-800" : "bg-white border-zinc-200";
@@ -292,6 +296,7 @@ export default function BrowserPilotPage() {
               { id: "tools", label: `Tools (${toolsList.length})`, icon: Wrench },
               { id: "history", label: `History (${historyList.length})`, icon: History },
               { id: "playbooks", label: `Playbooks (${playbooks.length})`, icon: Bookmark },
+              { id: "schedules", label: `Schedules (${schedules.length})`, icon: Clock },
               { id: "settings", label: "Settings", icon: Settings },
             ].map((t) => {
               const Icon = t.icon;
@@ -329,7 +334,6 @@ export default function BrowserPilotPage() {
         {/* TAB 1: MISSION CONTROL */}
         {tab === "mission" && (
           <div className="space-y-5">
-            {/* Quick Shortcuts */}
             <div className="flex flex-wrap items-center gap-2">
               <span className={`text-xs font-semibold flex items-center gap-1 ${muted}`}>
                 <Zap className="w-3.5 h-3.5" /> Shortcuts:
@@ -345,7 +349,6 @@ export default function BrowserPilotPage() {
               ))}
             </div>
 
-            {/* Prompt Input */}
             <section className={`border rounded-xl p-4 space-y-3 ${card}`}>
               <div className="flex flex-col md:flex-row gap-3">
                 <input
@@ -427,7 +430,6 @@ export default function BrowserPilotPage() {
               </div>
             </section>
 
-            {/* 6-Agent Bar */}
             <section className="grid grid-cols-2 md:grid-cols-6 gap-2">
               {AGENTS.map((a) => {
                 const isAct = activeAgent === a.id;
@@ -447,7 +449,6 @@ export default function BrowserPilotPage() {
               })}
             </section>
 
-            {/* Preview + Stream */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
               <div className={`border rounded-xl p-4 flex flex-col h-80 ${card}`}>
                 <h2 className="text-xs font-semibold uppercase tracking-wider mb-2 flex items-center gap-2">
@@ -473,7 +474,6 @@ export default function BrowserPilotPage() {
               </div>
             </div>
 
-            {/* Verified Companies */}
             <div className={`border rounded-xl p-4 ${card}`}>
               <h2 className="text-xs font-semibold uppercase tracking-wider mb-3 flex items-center gap-2">
                 <CheckCircle2 className="w-4 h-4 text-emerald-500" /> Verified Companies ({companies.length})
@@ -507,7 +507,6 @@ export default function BrowserPilotPage() {
               </div>
             </div>
 
-            {/* Structured Report */}
             {report && (
               <section className={`border rounded-xl p-5 space-y-4 ${card}`}>
                 <div className="flex items-center gap-2 font-bold text-base">
@@ -597,6 +596,7 @@ export default function BrowserPilotPage() {
         {tab === "history" && (
           <section className={`border rounded-xl p-5 space-y-3 ${card}`}>
             <h2 className="text-sm font-semibold">Saved Mission History (SQLite)</h2>
+            {historyList.length === 0 && <p className={`text-xs ${muted}`}>No saved missions yet.</p>}
             {historyList.map((m) => (
               <div key={m.id} className={`border rounded-lg p-3 flex items-center justify-between gap-4 ${subCard}`}>
                 <div>
@@ -617,68 +617,134 @@ export default function BrowserPilotPage() {
           </section>
         )}
 
-        {/* TAB 4: PLAYBOOKS & SCHEDULES */}
+        {/* TAB 4: PLAYBOOKS */}
         {tab === "playbooks" && (
-          <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            <div className={`border rounded-xl p-5 space-y-3 ${card}`}>
-              <h2 className="text-sm font-semibold">Saved Playbooks</h2>
-              {playbooks.map((p) => (
-                <div key={p.id} className={`border rounded-lg p-3 flex items-center justify-between ${subCard}`}>
-                  <div>
-                    <div className="text-sm font-medium">{p.name}</div>
-                    <div className={`text-xs ${muted}`}>{p.urls.length} URLs</div>
-                  </div>
-                  <div className="flex gap-2">
-                    <button onClick={() => startMission(p.goal, p.id)} className="bg-emerald-600 text-white px-3 py-1.5 rounded-lg text-xs flex items-center gap-1">
-                      <RotateCcw className="w-3 h-3" /> Replay
-                    </button>
-                    <button onClick={async () => { await fetch(`${API}/api/playbooks/${p.id}`, { method: "DELETE" }); loadAll(); }} className="p-1.5 rounded-lg border border-zinc-700">
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
+          <section className={`border rounded-xl p-5 space-y-3 ${card}`}>
+            <h2 className="text-sm font-semibold">Saved Playbooks (Fast Replay Without Re-Searching)</h2>
+            {playbooks.length === 0 && <p className={`text-xs ${muted}`}>Run a mission and click &quot;Save Playbook&quot; to create one.</p>}
+            {playbooks.map((p) => (
+              <div key={p.id} className={`border rounded-lg p-4 flex items-center justify-between gap-4 ${subCard}`}>
+                <div>
+                  <div className="text-sm font-medium">{p.name}</div>
+                  <div className={`text-xs ${muted} mt-1`}>{p.urls.length} saved URLs • Created {p.created_at}</div>
                 </div>
-              ))}
-            </div>
+                <div className="flex gap-2">
+                  <button onClick={() => startMission(p.goal, p.id)} className="bg-emerald-600 text-white px-3 py-1.5 rounded-lg text-xs flex items-center gap-1.5 font-medium">
+                    <RotateCcw className="w-3.5 h-3.5" /> Replay Now
+                  </button>
+                  <button onClick={async () => { await fetch(`${API}/api/playbooks/${p.id}`, { method: "DELETE" }); loadAll(); }} className="p-1.5 rounded-lg border border-zinc-700 hover:bg-red-600 hover:text-white">
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </section>
+        )}
 
-            <div className={`border rounded-xl p-5 space-y-3 ${card}`}>
-              <h2 className="text-sm font-semibold">Scheduled Automation</h2>
-              <div className="flex gap-2">
-                <select value={schedInterval} onChange={(e) => setSchedInterval(Number(e.target.value))} className={`border rounded-lg px-3 py-2 text-xs ${inputCls}`}>
-                  <option value={60}>Hourly</option>
-                  <option value={1440}>Daily</option>
-                  <option value={10080}>Weekly</option>
+        {/* TAB 5: SCHEDULES & GOOGLE SHEETS */}
+        {tab === "schedules" && (
+          <section className="space-y-5">
+            <div className={`border rounded-xl p-5 space-y-4 ${card}`}>
+              <h2 className="text-sm font-semibold">Schedule Recurring Autonomous Runs</h2>
+              <div className="grid grid-cols-1 md:grid-cols-5 gap-3">
+                <input
+                  value={goal}
+                  onChange={(e) => setGoal(e.target.value)}
+                  className={`md:col-span-2 border rounded-lg px-3 py-2 text-xs ${inputCls}`}
+                  placeholder="Mission goal..."
+                />
+                <select
+                  value={target}
+                  onChange={(e) => setTarget(Number(e.target.value))}
+                  className={`border rounded-lg px-3 py-2 text-xs ${inputCls}`}
+                >
+                  <option value={5}>Target: 5</option>
+                  <option value={10}>Target: 10</option>
+                  <option value={20}>Target: 20</option>
+                </select>
+                <select
+                  value={schedInterval}
+                  onChange={(e) => setSchedInterval(Number(e.target.value))}
+                  className={`border rounded-lg px-3 py-2 text-xs ${inputCls}`}
+                >
+                  <option value={60}>Every 1 Hour</option>
+                  <option value={1440}>Every Day (24h)</option>
+                  <option value={10080}>Every Week</option>
                 </select>
                 <button
                   onClick={async () => {
                     await fetch(`${API}/api/schedules`, {
                       method: "POST",
                       headers: { "Content-Type": "application/json" },
-                      body: JSON.stringify({ goal, target_count: target, interval_minutes: schedInterval, webhook_url: webhookUrl || null }),
+                      body: JSON.stringify({
+                        goal,
+                        target_count: target,
+                        interval_minutes: schedInterval,
+                        webhook_url: webhookUrl.trim() || null,
+                      }),
                     });
                     notify("Schedule created!");
                     loadAll();
                   }}
-                  className={`px-4 py-2 rounded-lg text-xs font-semibold ${dark ? "bg-white text-black" : "bg-black text-white"}`}
+                  className={`px-4 py-2 rounded-lg text-xs font-semibold ${dark ? "bg-white text-black hover:bg-zinc-200" : "bg-black text-white hover:bg-zinc-800"}`}
                 >
-                  + Schedule Current Goal
+                  + Add Schedule
                 </button>
               </div>
-              {schedules.map((s) => (
-                <div key={s.id} className={`border rounded-lg p-3 flex items-center justify-between text-xs ${subCard}`}>
-                  <div>
-                    <div className="font-medium">{s.goal}</div>
-                    <div className={muted}>Next: {s.next_run_at}</div>
+
+              <input
+                value={webhookUrl}
+                onChange={(e) => setWebhookUrl(e.target.value)}
+                className={`w-full border rounded-lg px-3 py-2 text-xs ${inputCls}`}
+                placeholder="Auto-send results to Webhook URL (Google Sheets Apps Script / Slack / Discord)"
+              />
+
+              <div className="space-y-2 pt-2">
+                {schedules.length === 0 && <p className={`text-xs ${muted}`}>No active schedules yet. Add one above!</p>}
+                {schedules.map((s) => (
+                  <div key={s.id} className={`border rounded-lg p-3 flex flex-wrap items-center justify-between gap-3 text-xs ${subCard}`}>
+                    <div>
+                      <div className="font-medium">{s.goal}</div>
+                      <div className={muted}>
+                        Target: {s.target_count} • Every {s.interval_minutes} min • Next run: {s.next_run_at} • Last run: {s.last_run_at || "Pending"}
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <button
+                        onClick={() => startMission(s.goal, undefined, s.target_count, s.webhook_url || "")}
+                        className="bg-emerald-600 text-white px-3 py-1.5 rounded-lg text-xs font-medium flex items-center gap-1"
+                      >
+                        <Play className="w-3 h-3" /> Run Now
+                      </button>
+                      <button
+                        onClick={async () => { await fetch(`${API}/api/schedules/${s.id}`, { method: "DELETE" }); loadAll(); }}
+                        className="p-1.5 rounded-lg border border-zinc-700 hover:bg-red-600 hover:text-white"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
                   </div>
-                  <button onClick={async () => { await fetch(`${API}/api/schedules/${s.id}`, { method: "DELETE" }); loadAll(); }} className="p-1.5 rounded-lg border border-zinc-700">
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              ))}
+                ))}
+              </div>
+            </div>
+
+            <div className={`border rounded-xl p-5 space-y-2 text-xs ${card}`}>
+              <h3 className="font-semibold flex items-center gap-2"><FileText className="w-4 h-4" /> 1-Minute Google Sheets Connection (No OAuth Needed)</h3>
+              <p className={muted}>1. Open any Google Sheet → <strong>Extensions → Apps Script</strong>, paste this code, and click <strong>Deploy → New deployment → Web App (Anyone)</strong>:</p>
+              <pre className={`p-3 rounded-lg border overflow-x-auto text-[11px] font-mono ${subCard}`}>{`function doPost(e) {
+  var sheet = SpreadsheetApp.getActiveSpreadsheet().getActiveSheet();
+  var data = JSON.parse(e.postData.contents);
+  data.companies.forEach(function(c) {
+    sheet.appendRow([new Date(), c.name, c.category, c.email || "", c.phone || "", c.website]);
+  });
+  return ContentService.createTextOutput("OK");
+}`}</pre>
+              <p className={muted}>2. Paste that Web App URL into the <strong>Webhook URL</strong> box above—BrowserPilot will automatically append rows straight into your Google Sheet!</p>
             </div>
           </section>
         )}
 
-        {/* TAB 5: SETTINGS (Firecrawl Key, Cloud/Local AI, Ollama Model Downloader, Live Playwright Toggle) */}
+        {/* TAB 6: SETTINGS */}
         {tab === "settings" && (
           <section className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             <div className={`border rounded-xl p-5 space-y-4 ${card}`}>
